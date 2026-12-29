@@ -5,13 +5,18 @@
 """
 
 import json
+import random
 from functools import cache
 from pathlib import Path
 
 from app.config import api_error_message
 
+from datetime import datetime
+from pydantic_ai import Agent, DeferredToolRequests, DeferredToolResults, ToolDenied
+
 DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 MAX_RESULTS = 3
+LOG_DIR = DATA_DIR.parent / "learning_log"
 
 
 @cache
@@ -126,3 +131,40 @@ def search_graph(query: str) -> str:
         return json.dumps({"error": str(e)}, ensure_ascii=False)
     except APIError as e:
         return json.dumps({"error": api_error_message(e.code)}, ensure_ascii=False)
+
+
+# added tools
+def make_quiz(lecture: int) -> str:
+    """Pick one term from the given lecture and
+    return a review question and its answer.
+    Use when asked for a review question,
+    e.g. “Give me a review question on Lecture 2”.
+    """
+    terms = [e for e in load_glossary() if e["lecture"] == lecture]
+    if not terms:
+        available = sorted({e["lecture"] for e in load_glossary()})
+        return f"No glossary terms found for lecture {lecture}. Available lectures: {available}"
+
+    entry = random.choice(terms)
+    return json.dumps(
+        {
+            "question": f"What is \"{entry['term']}\"? Explain it in your own words.",
+            "answer": entry["definition"],
+        },
+        ensure_ascii=False,
+    )
+
+
+# added tool
+def save_learning_log(title: str, content: str) -> str:
+    """Save a study note to the learning_log folder.
+
+    Use only when the user asks to save or record what they learned.
+    title: a short title. content: the note itself, in Markdown.
+    When the user asks to save, record, or create a learning log, call save_learning_log before writing the final answer. Never say it was saved unless the tool was called.
+    """
+    LOG_DIR.mkdir(exist_ok=True)
+    path = LOG_DIR / f"{datetime.now():%Y%m%d-%H%M%S-%f}.md"
+    path.write_text(f"# {title}\n\n{content}\n", encoding="utf-8")
+    return f"Saved to learning_log/{path.name}"
+
